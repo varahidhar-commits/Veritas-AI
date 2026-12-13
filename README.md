@@ -1,9 +1,9 @@
 # Veritas AI
 A local research desk for comparing PDF policies with page-level citations. Built by Dharshan J V.
 
-[Open the interactive demo](https://varahidhar-commits.github.io/Veritas-AI/)
+[Open the hosted PDF workspace](https://veritas-ai-dharshan.onrender.com/) · [Open the interactive demo](https://varahidhar-commits.github.io/Veritas-AI/)
 
-The hosted demo compares fictional policies and supports keyword search. Run the app locally for private PDFs, hybrid retrieval and optional Bedrock answers.
+The Render workspace uses keyword overlap, page citations and temporary browser sessions. Compare the two team handbooks using "annual leave". Upload public test documents only (3 MB, 60 pages and 120,000 characters per PDF, six documents including samples). Sessions expire after 15 idle minutes or a process restart. Use one HTTPS worker with backend.hosted:app. The static GitHub Pages demo uses fixed examples. Run the app locally for private PDFs, hybrid retrieval and optional Bedrock answers.
 
 ## What to try
 Compare two versions of a handbook, inspect each source page, then check how ranking changes with a cross-encoder. The included demo generator creates three fictional PDFs. Local search works without an AWS account.
