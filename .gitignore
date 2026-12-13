@@ -1,0 +1,33 @@
+# Python environment
+.venv/
+__pycache__/
+*.pyc
+
+# Environment variables
+.env
+.env.*
+
+# AI models and cache
+models/
+.cache/
+
+# Uploaded documents
+data/
+
+# Testing
+.pytest_cache/
+
+# Frontend
+node_modules/
+dist/
+
+# IDE
+.vscode/
+
+# Operating system
+.DS_Store
+Thumbs.db
+!frontend/dist/
+!frontend/dist/**
+knowledge_graph.html
+Portfolio.md
