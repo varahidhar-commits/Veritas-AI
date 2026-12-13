@@ -65,11 +65,27 @@ async def clean():
         await asyncio.sleep(30)
         prune()
 
+def warm_and_verify():
+    import logging
+    log=logging.getLogger("uvicorn.error")
+    ml.warm()
+    if time.time()>1797184097 or not ml.enabled():
+        return
+    try:
+        question="How many days of annual leave does the 2026 handbook give full-time employees?"
+        evidence={"S1":{"text":"Effective January 2026. Full-time employees receive 18 days of annual leave."}}
+        answer,status,score=ml.generate(question,evidence)
+        grounded=score is not None and "18 days" in answer and "[S1]" in answer
+        log.info("Veritas Bedrock live test: response received, grounded=%s, status=%s",grounded,status)
+    except Exception as exc:
+        code=getattr(exc,"response",{}).get("Error",{}).get("Code",type(exc).__name__)
+        log.warning("Veritas Bedrock live test: failed (%s)",code)
+
 @asynccontextmanager
 async def lifespan(app):
     if ml and os.getenv("RENDER")=="true":
         import threading
-        threading.Thread(target=ml.warm,daemon=True).start()
+        threading.Thread(target=warm_and_verify,daemon=True).start()
     task=asyncio.create_task(clean())
     try:
         yield
