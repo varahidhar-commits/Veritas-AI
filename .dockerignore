@@ -1,0 +1,8 @@
+data
+.env*
+.venv
+.git
+.cache
+**/node_modules
+**/__pycache__
+knowledge_graph.html
