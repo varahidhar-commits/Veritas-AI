@@ -13,6 +13,18 @@ from backend.ingestion.chunker import chunk_pages
 root=Path(__file__).resolve().parents[1]
 ui=root/"frontend"/"dist"
 sessions={}
+import os
+from backend.verification.guardrails import suspicious
+try:
+    from backend import cloud_search as ml
+except ImportError as exc:
+    import logging
+    logging.getLogger("uvicorn.error").warning("Missing inference package %s",exc.name)
+    ml=None
+compute=asyncio.Lock()
+last_request=0
+def mode():
+    return "Hybrid + rerank" if ml and ml.models else ("BM25" if ml else "Keyword")
 limit=3*1024*1024
 
 def tokens(text):
@@ -55,6 +67,9 @@ async def clean():
 
 @asynccontextmanager
 async def lifespan(app):
+    if ml and os.getenv("RENDER")=="true":
+        import threading
+        threading.Thread(target=ml.warm,daemon=True).start()
     task=asyncio.create_task(clean())
     try:
         yield
@@ -95,7 +110,7 @@ async def isolate(r:Request,call_next):
 
 @app.get("/health")
 async def health():
-    return {"mode":"keyword","cloud":False}
+    return {"mode":mode(),"cloud":bool(ml and ml.enabled())}
 
 @app.get("/documents")
 async def documents(r:Request):
@@ -105,7 +120,7 @@ async def documents(r:Request):
         counts=Counter(t for row in rows for t in tokens(row["text"]))
         docs.append(dict(name=name,size=round(len(raw)/1024,1),chunks=len(rows) if s["ready"] else 0,
                          topics=[t for t,_ in counts.most_common(6)] if s["ready"] else []))
-    return dict(documents=docs,history=s["history"],ai_loaded=s["ready"],cloud=False,
+    return dict(documents=docs,history=s["history"],ai_loaded=s["ready"],cloud=bool(ml and ml.enabled()),
                 benchmark=json.loads((root/"benchmark.json").read_text()))
 
 @app.get("/pdf/{name}")
@@ -129,7 +144,7 @@ async def upload(r:Request,file:UploadFile):
     if len(raw)>limit or len(s["files"])>=6 or used>60000000:
         raise HTTPException(413,"Demo capacity reached. Limit 3 MB per file and six documents.")
     s["files"][name]=parse(name,raw)
-    s.update(ready=False,history=[],index=[])
+    s.update(ready=False,history=[],index=[],vectors={})
     return {"name":name}
 
 @app.delete("/documents/{name}")
@@ -137,7 +152,7 @@ async def delete(r:Request,name:str):
     s=r.state.s
     if not s["files"].pop(name,None):
         raise HTTPException(404)
-    s.update(ready=False,history=[],index=[])
+    s.update(ready=False,history=[],index=[],vectors={})
     return {"removed":True}
 
 @app.post("/index")
@@ -151,6 +166,7 @@ async def index(r:Request):
 
 class Query(BaseModel):
     question:str=Field(min_length=1,max_length=2000)
+    generate:bool=False
     compare:bool=False
     selected:list[str]=Field(default_factory=list,max_length=6)
 
@@ -161,8 +177,21 @@ async def ask(r:Request,q:Query):
     if not s["ready"]:
         raise HTTPException(400,"Rebuild the index.")
     terms=tokens(q.question)
-    ranked=sorted(((len(words & terms),row) for row,words in s["index"]),key=lambda x:-x[0])
-    hits=[row for score,row in ranked if score]
+    global last_request
+    if q.generate and not (ml and ml.authorized(r.headers.get("x-veritas-owner",""))):
+        raise HTTPException(403,"Bedrock requires owner access.")
+    if compute.locked():
+        raise HTTPException(429,"Search is busy. Retry in a few seconds.")
+    rows=[item for item in s["index"] if not suspicious(item[0]["text"])]
+    version=s["index"]
+    label=mode()
+    async with compute:
+        if ml:
+            hits=await asyncio.to_thread(ml.rank,rows,terms,q.question,q.selected if q.compare else [],s.setdefault("vectors",{}))
+        else:
+            hits=[row for score,row in sorted(((len(words & terms),row) for row,words in rows),key=lambda x:-x[0]) if score]
+    if version is not s["index"]:
+        raise HTTPException(409,"Documents changed. Rebuild the index.")
     if q.compare:
         if len(set(q.selected))!=2 or len(q.selected)!=2:
             raise HTTPException(400,"Select two different PDFs.")
@@ -171,11 +200,22 @@ async def ask(r:Request,q:Query):
             hits=[]
     sources={f"S{i}":row for i,row in enumerate(hits[:4],1)}
     answer="\n\n".join(f"[{k}] {v['text']}" for k,v in list(sources.items())[:2 if q.compare else 1])
-    status="Keyword excerpts" if hits else "Insufficient evidence"
+    score=None
+    status=label+" excerpts" if hits else "Insufficient evidence"
+    if q.generate and hits:
+        if time.monotonic()-last_request<30:
+            raise HTTPException(429,"Wait 30 seconds between Bedrock queries.")
+        last_request=time.monotonic()
+        try:
+            answer,status,score=await asyncio.to_thread(ml.generate,q.question,sources)
+        except Exception:
+            raise HTTPException(502,"Check Bedrock region, model and access. Retry in excerpt mode.")
+        if version is not s["index"]:
+            raise HTTPException(409,"Documents changed. Retry.")
     elapsed=round(time.perf_counter()-start,5)
     s["history"]=(s["history"]+[dict(seconds=elapsed,status=status,mode="Compare" if q.compare else "Search")])[-100:]
     return dict(answer=answer or "No matching evidence. Try more specific terms.",sources=sources,
-                status=status,score=None,latency=elapsed)
+                status=status,score=score,latency=elapsed)
 
 @app.get("/")
 async def home():
@@ -193,5 +233,16 @@ async def js():
         "Hosted keyword search | Use public PDFs only. Sessions expire after 15 minutes idle.")
     code=code.replace("Text PDFs up to 20 MB and 300 pages each. Changes clear the current index.",
         "Public test PDFs only. Uploaded to this server for this session. 3 MB, 60 pages, 120k characters per PDF. Six files total. Expires after 15 minutes idle or server restart.")
+    code=code.replace("Hosted keyword search", "Search with page citations").replace("Bedrock answer","Bedrock (owner only)")
+    code=code.replace("await fetch(", "await ownerFetch(")
+    code="""async function ownerFetch(path,opt){
+        if(path==='/ask' && JSON.parse(opt.body).generate){
+            const token=prompt('Enter your Veritas owner code. Never enter AWS credentials here.');
+            if(!token)throw Error('Generation cancelled');
+            opt.headers['X-Veritas-Owner']=token;
+        }
+        return fetch(path,opt);
+    }
+    """+code
     return Response(code.replace("Retrieval benchmark","Local hybrid benchmark (separate from hosted search)"),
                     media_type="application/javascript")
