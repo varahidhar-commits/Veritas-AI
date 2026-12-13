@@ -3,7 +3,13 @@ A local research desk for comparing PDF policies with page-level citations. Buil
 
 [Open the hosted PDF workspace](https://veritas-ai-dharshan.onrender.com/) · [Open the interactive demo](https://varahidhar-commits.github.io/Veritas-AI/)
 
-The Render workspace uses keyword overlap, page citations and temporary browser sessions. Compare the two team handbooks using "annual leave". Upload public test documents only (3 MB, 60 pages and 120,000 characters per PDF, six documents including samples). Sessions expire after 15 idle minutes or a process restart. Use one HTTPS worker with backend.hosted:app. The static GitHub Pages demo uses fixed examples. Run the app locally for private PDFs, hybrid retrieval and optional Bedrock answers.
+The Render workspace uses BM25, MiniLM vectors, reciprocal rank fusion and cross-encoder reranking with page citations and temporary browser sessions. Compare the two team handbooks using "annual leave". Upload public test documents only (3 MB, 60 pages and 120,000 characters per PDF, six documents including samples). Sessions expire after 15 idle minutes or a process restart. Use one HTTPS worker with backend.hosted:app. The static GitHub Pages demo uses fixed examples. For private PDFs use the local app with cloud generation off.
+
+### Hosted search and optional generation
+
+The single-worker Render service installs requirements-hosted.txt alongside FastAPI, Uvicorn, PyMuPDF and python-multipart. It downloads quantized ONNX models on startup and uses BM25 while warming up. To limit CPU usage, vector search operates on a lexical shortlist of 32 passages plus up to eight per selected document. This can miss paraphrases in larger collections. Analytics reports a separate local benchmark.
+
+Bedrock is disabled by default. To enable owner-only generation, set AWS_REGION, BEDROCK_MODEL_ID, AWS_BEARER_TOKEN_BEDROCK and a separate random VERITAS_OWNER_TOKEN (at least 32 characters) in the hosting environment. Never commit secrets. Only enter the app owner token in the browser prompt. Opting in sends the question and retrieved excerpts to AWS and may incur charges. The service allows one generation attempt per 30 seconds per process. This is not a spending cap. Tests mock Bedrock and do not establish live AWS access.
 
 ## What to try
 Compare two versions of a handbook, inspect each source page, then check how ranking changes with a cross-encoder. The included demo generator creates three fictional PDFs. Local search works without an AWS account.
