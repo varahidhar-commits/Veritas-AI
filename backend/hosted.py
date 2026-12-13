@@ -69,7 +69,7 @@ def warm_and_verify():
     import logging
     log=logging.getLogger("uvicorn.error")
     ml.warm()
-    if time.time()>1797184097 or not ml.enabled():
+    if time.time()>1797184193 or not ml.enabled():
         return
     try:
         question="How many days of annual leave does the 2026 handbook give full-time employees?"
@@ -79,7 +79,10 @@ def warm_and_verify():
         log.info("Veritas Bedrock live test: response received, grounded=%s, status=%s",grounded,status)
     except Exception as exc:
         code=getattr(exc,"response",{}).get("Error",{}).get("Code",type(exc).__name__)
-        log.warning("Veritas Bedrock live test: failed (%s)",code)
+        error=getattr(exc,"response",{}).get("Error",{}).get("Message","").lower()
+        phrases=("free tier","free plan","paid plan","upgrade","inference profile","marketplace","invoke","not authorized","model access","token","expired","invalid","service control policy","subscription","account","permission","unsupported")
+        hints=[phrase for phrase in phrases if phrase in error]
+        log.warning("Veritas Bedrock diagnostics: %s %s",code,", ".join(hints))
 
 @asynccontextmanager
 async def lifespan(app):
