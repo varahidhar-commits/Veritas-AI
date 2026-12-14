@@ -65,27 +65,11 @@ async def clean():
         await asyncio.sleep(30)
         prune()
 
-def verify_replacement():
-    import logging
-    log = logging.getLogger("uvicorn.error")
-    ml.warm()
-    if time.time() > 1797229175 or not ml.enabled():
-        return
-    evidence = {"S1": {"text": "Effective January 2026. Full-time employees receive 18 days of annual leave."}}
-    try:
-        answer, status, score = ml.generate("How many days of annual leave do full-time employees receive?", evidence)
-        log.info("Veritas replacement test: generated=%s cited=%s verified=%s", "18 days" in answer, "[S1]" in answer, score is not None and score >= .5)
-    except Exception as exc:
-        error = getattr(exc, "response", {}).get("Error", {})
-        message = error.get("Message", "").lower()
-        hints = [part for part in ("invalid", "expired", "not authorized", "invoke", "token", "model", "subscription", "region") if part in message]
-        log.warning("Veritas replacement test: failed %s %s", error.get("Code", type(exc).__name__), ", ".join(hints))
-
 @asynccontextmanager
 async def lifespan(app):
     if ml and os.getenv("RENDER")=="true":
         import threading
-        threading.Thread(target=verify_replacement,daemon=True).start()
+        threading.Thread(target=ml.warm,daemon=True).start()
     task=asyncio.create_task(clean())
     try:
         yield
